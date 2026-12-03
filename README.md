@@ -15,6 +15,7 @@ Scan your grocery, supermarket and textile bills with your phone camera, and see
   
   Reports can be filtered by any category you have bills in.
 - **Check before saving.** After a scan you see a read-only summary of the bill. Tap **Edit** only if something was misread. A warning appears if the items don't add up to the bill total.
+- **Discounts.** Coupon, offer and loyalty discounts are read from the bill as minus lines. You can add one yourself with **+ Add discount**: type the amount and it's taken off automatically. Discounts reduce the bill total and appear in exports, but they're kept out of item price tracking.
 - **Duplicate alert.** If a scanned bill looks like one you've already saved, you get a warning and must confirm before saving. A bill counts as a likely duplicate if any of these match:
   - the same bill number
   - the same store, date and total
