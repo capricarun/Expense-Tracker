@@ -135,6 +135,13 @@ nav.tabs .scan{width:58px;height:58px;border-radius:20px;background:var(--accent
 .thumb img{width:100%;height:100%;object-fit:cover;object-position:top;display:block;background:#fff}
 .thumb img.missing{opacity:0}
 .thumb .rm{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;display:grid;place-items:center}
+.pcard{flex:none;display:flex;flex-direction:column;align-items:center;gap:4px}
+.pord{display:flex;align-items:center;gap:2px;background:var(--card);border-radius:9px;box-shadow:inset 0 0 0 1px var(--line)}
+.pord button{width:28px;height:26px;font-size:17px;font-weight:800;color:var(--ink2)}
+.pord button:disabled{opacity:.25}
+.pord b{font-size:12px;min-width:14px;text-align:center}
+.psplit{font-size:11.5px;font-weight:700;color:var(--accent)}
+.jbadge{position:absolute;top:4px;left:4px;background:var(--accent);color:var(--accent-ink);font-size:10px;font-weight:800;border-radius:6px;padding:1px 5px}
 .thumb.add{display:grid;place-items:center;color:var(--accent);font-weight:700;font-size:12px;text-align:center;box-shadow:inset 0 0 0 1.5px var(--accent);background:var(--accent-soft)}
 .spinner{width:42px;height:42px;border-radius:50%;border:4px solid var(--accent-soft);border-top-color:var(--accent);animation:spin .9s linear infinite;margin:0 auto}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -701,7 +708,7 @@ function processDoc(src, quad, opts, maxPx){
   let doc=warpGray(src,q,maxPx);
   if(!opts.noClean) doc=cleanDocument(doc);
   if(!quad && !opts.noClean){ const t=trimToContent(doc);
-    if(t.trimmed){ const [a,b,c,d]=t.box, X0=a*src.w, Y0=b*src.h, X1=c*src.w, Y1=d*src.h; doc=cleanDocument(warpGray(src,[[X0,Y0],[X1,Y0],[X1,Y1],[X0,Y1]],maxPx)); doc.trimmed=true; } }
+    if(t.trimmed){ const [a,b,c,d]=t.box, X0=a*src.w, Y0=b*src.h, X1=c*src.w, Y1=d*src.h, tq=[[X0,Y0],[X1,Y0],[X1,Y1],[X0,Y1]]; doc=cleanDocument(warpGray(src,tq,maxPx)); doc.trimmed=true; doc.trimQuad=tq; } }
   doc=rotate90(doc, opts.rot||0);
   doc=tiltGray(doc, opts.tilt||0);
   return doc;
@@ -716,7 +723,7 @@ async function makeArchive(file, quad, opts){
   for(let attempt=0; attempt<3; attempt++){
     const doc=processDoc(src, quad, opts, maxPx);
     const blob=await grayToJpeg(doc);
-    out={ blob, w:doc.w, h:doc.h, size:blob.size, hash:docHash(doc), file, quad:quad||fullQuad(src), manualQuad:!auto&&!!quad, opts:{...opts}, cropped:!!quad||!!doc.trimmed, auto:auto||!!doc.trimmed };
+    out={ blob, w:doc.w, h:doc.h, size:blob.size, hash:docHash(doc), file, quad:quad||doc.trimQuad||fullQuad(src), manualQuad:!auto&&!!quad, opts:{...opts}, cropped:!!quad||!!doc.trimmed, auto:auto||!!doc.trimmed };
     if(blob.size<=320*1024) break; maxPx*=0.65;
   }
   return out;
@@ -831,19 +838,51 @@ async function adjustSavedPhoto(photoId, onDone){
   cropEditor({file:rec.blob, quad:fullQuad(src), cropped:true, opts:{noClean:true, rot:0, tilt:0}}, onDone,
     {title:'Adjust bill photo', applyLabel:'Save', intro:'Crop tighter, rotate or straighten this photo. The original camera photo isn\'t stored, so areas already cut off can\'t be brought back.'});
 }
+/* Join several bill pages into one tall image (top to bottom, same width, a faint line where pages meet). */
+async function stitchPages(blobs){
+  const imgs=[]; for(const bl of blobs){ const u=URL.createObjectURL(bl); try{ imgs.push(await loadImg(u)); } finally{ URL.revokeObjectURL(u); } }
+  let scale=1, out=null;
+  for(let attempt=0; attempt<4 && !out; attempt++){
+    let W=Math.min(1600, Math.max(...imgs.map(i=>i.naturalWidth)));
+    const hs0=imgs.map(i=>i.naturalHeight*W/i.naturalWidth); let H0=hs0.reduce((a,b)=>a+b,0)+Math.round(W*0.02)*(imgs.length-1);
+    const k=Math.min(1, Math.sqrt(12e6/(W*H0)), 12000/H0)*scale;           // stay inside phone canvas limits
+    W=Math.max(1,Math.round(W*k)); const gap=Math.round(W*0.02), hs=hs0.map(h=>Math.max(1,Math.round(h*k))), H=hs.reduce((a,b)=>a+b,0)+gap*(imgs.length-1);
+    const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,W,H); x.imageSmoothingQuality='high';
+    let y=0; imgs.forEach((im,i)=>{ x.drawImage(im,0,y,W,hs[i]); y+=hs[i];
+      if(i<imgs.length-1){ x.strokeStyle='#c8c8c8'; x.lineWidth=Math.max(1,W/600); x.setLineDash([W/60,W/90]); x.beginPath(); x.moveTo(W*0.04,y+gap/2); x.lineTo(W*0.96,y+gap/2); x.stroke(); x.setLineDash([]); y+=gap; } });
+    let blob=null; for(const q of [0.7,0.6,0.5,0.42]){ blob=await new Promise(r=>c.toBlob(r,'image/jpeg',q)); if(blob && blob.size<=640*1024) break; }
+    if(blob && (blob.size<=640*1024 || attempt===3)){
+      const t=document.createElement('canvas'); t.width=180; t.height=Math.max(1,Math.round(180*H/W)); t.getContext('2d').drawImage(c,0,0,t.width,t.height);
+      const d=t.getContext('2d').getImageData(0,0,t.width,t.height).data, g=new Uint8ClampedArray(t.width*t.height); for(let i=0,j=0;j<g.length;i+=4,j++) g[j]=d[i];
+      out={blob,w:W,h:H,size:blob.size,hash:docHash({g,w:t.width,h:t.height})};
+    }
+    scale*=0.8;
+  }
+  return out;
+}
+async function joinEntries(pics){          // pics: [{old:meta}|{neu:entry}] in order -> one joined entry (keeps the parts so it can be split again)
+  const blobs=[];
+  for(const p of pics){ if(p.neu) blobs.push(p.neu.blob); else { await photoURL(p.old.id); const r=await PhotoDB.get(p.old.id); if(!r||!r.blob) throw new Error('missing'); blobs.push(r.blob); } }
+  const j=await stitchPages(blobs); if(!j) throw new Error('join failed');
+  return {...j, file:j.blob, quad:null, cropped:true, opts:{noClean:true,rot:0,tilt:0}, joined:true, parts:pics.slice()};
+}
 /* Several photos picked for one bill: review them (remove wrong ones, add pages) before reading. */
 function photoPicker(files){
-  let fs=[...files]; let urls=fs.map(f=>URL.createObjectURL(f));
+  let fs=[...files]; let urls=fs.map(f=>URL.createObjectURL(f)); let join=true;
   const xIcon='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  const body=()=>`<p class="small muted" style="margin-bottom:10px">These photos will be read as <b>one bill</b>, in this order. Remove any that don't belong.</p>
-    <div class="thumbs" style="flex-wrap:wrap">${fs.map((f,i)=>`<div class="thumb" style="width:96px;height:128px"><img src="${urls[i]}" alt="Photo ${i+1}"><button class="rm" data-pk="${i}" aria-label="Remove photo ${i+1}">${xIcon}</button><span style="position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 6px">${i+1}</span></div>`).join('')}<button class="thumb add" id="pkAdd" style="width:96px;height:128px">+ Add<br>page</button></div>`;
+  const body=()=>`<p class="small muted" style="margin-bottom:10px">These photos are <b>one bill</b>. Put the pages in order with ‹ ›, and remove any that don't belong.</p>
+    <div class="thumbs" style="flex-wrap:wrap">${fs.map((f,i)=>`<div class="pcard"><div class="thumb" style="width:96px;height:128px"><img src="${urls[i]}" alt="Page ${i+1}"><button class="rm" data-pk="${i}" aria-label="Remove page ${i+1}">${xIcon}</button></div>
+      ${fs.length>1?`<div class="pord"><button data-pmv="${i}:-1" ${i===0?'disabled':''} aria-label="Move page ${i+1} earlier">‹</button><b>${i+1}</b><button data-pmv="${i}:1" ${i===fs.length-1?'disabled':''} aria-label="Move page ${i+1} later">›</button></div>`:''}</div>`).join('')}<button class="thumb add" id="pkAdd" style="width:96px;height:128px">+ Add<br>page</button></div>
+    ${fs.length>1?`<label class="card row" style="margin-top:12px;gap:12px;cursor:pointer;padding:12px"><input type="checkbox" id="pkJoin" ${join?'checked':''} style="width:20px;height:20px;accent-color:var(--accent);flex:none"><span><b>Join into one bill image</b><div class="tiny faint">The pages are stacked top to bottom into a single long photo of the bill.</div></span></label>`:''}`;
   openSheet(`${sheetHd('Selected photos')}<div class="bd" id="pkBody">${body()}</div><div class="ft"><button class="btn ghost" data-close>Cancel</button><button class="btn" id="pkGo"></button></div>`, s=>{
-    const upd=()=>{ s.querySelector('#pkBody').innerHTML=body(); const g=s.querySelector('#pkGo'); g.textContent=fs.length?`Read bill (${fs.length} photo${fs.length>1?'s':''})`:'Add a photo'; g.disabled=!fs.length; };
+    const upd=()=>{ s.querySelector('#pkBody').innerHTML=body(); const g=s.querySelector('#pkGo'); g.textContent=fs.length?`Read bill (${fs.length} page${fs.length>1?'s':''})`:'Add a photo'; g.disabled=!fs.length; };
+    s.querySelector('#pkBody').addEventListener('change',e=>{ if(e.target.id==='pkJoin') join=e.target.checked; });
     s.querySelector('#pkBody').addEventListener('click',async e=>{
+      const mv=e.target.closest('[data-pmv]'); if(mv){ const [i,d]=mv.dataset.pmv.split(':').map(Number), j=i+d; if(j<0||j>=fs.length) return; [fs[i],fs[j]]=[fs[j],fs[i]]; [urls[i],urls[j]]=[urls[j],urls[i]]; upd(); return; }
       const r=e.target.closest('[data-pk]'); if(r){ const i=+r.dataset.pk; URL.revokeObjectURL(urls[i]); fs.splice(i,1); urls.splice(i,1); upd(); return; }
       if(e.target.closest('#pkAdd')){ const more=await pickPhotos(); if(more.length){ fs.push(...more); urls.push(...more.map(f=>URL.createObjectURL(f))); upd(); } }
     });
-    s.querySelector('#pkGo').onclick=()=>{ urls.forEach(u=>URL.revokeObjectURL(u)); readBill(fs); };
+    s.querySelector('#pkGo').onclick=()=>{ urls.forEach(u=>URL.revokeObjectURL(u)); readBill(fs, {join: join && fs.length>1}); };
     upd();
   });
 }
@@ -1092,7 +1131,8 @@ async function shrink(file){
 }
 
 let readCtl=null;
-async function readBill(files){
+async function readBill(files, ropts){
+  ropts=ropts||{};
   let arch=[];
   // Step 1 — adjust each photo (fit corners, rotate, straighten) before the bill is read
   openSheet(`${sheetHd('Scan bill')}<div class="bd"><div class="empty"><div class="spinner"></div><p id="adjMsg">Finding the bill in your photo…</p></div></div>`);
@@ -1148,7 +1188,10 @@ If something is unreadable, make your best guess and keep going.`;
       items:parsed.items.map(i=>{ const pr=+i.price||0; if(pr>0 && /^tax\s*&\s*charges$/i.test(String(i.canon||'').trim())) return {name:i.name||'Tax & charges', canon:'Tax & charges', qty:1, unit:'pc', price:pr, charge:true};
         return pr<0 ? {name:i.name||'Discount', canon:'Discount', qty:1, unit:'pc', price:pr, discount:true}
         : {name:i.name||'', canon:i.canon||i.name||'', qty:+i.qty||1, unit:normUnit(i.unit)==='cm'?'m':normUnit(i.unit), price:pr}; }).filter(i=>i.name||i.price) };
-    reviewSheet(bill, true, arch);
+    // pages read separately (sharper for the reader), then joined into one bill image if asked
+    let photos=arch;
+    if(ropts.join && arch.length>1){ try{ photos=[await joinEntries(arch.map(a=>({neu:a})))]; }catch(e){ toast('Could not join the pages — they are kept as separate photos'); } }
+    reviewSheet(bill, true, photos);
   }catch(e){
     if (e && e.name==='AbortError') return;
     const code=e&&e.code;
@@ -1199,7 +1242,13 @@ function reviewSheet(bill, isNew, newArch){
   const fromScan=!!(newArch&&newArch.length);
   const added=(newArch||[]).map(a=>({...a, url:URL.createObjectURL(a.blob)})); const removed=[];
   const xIcon='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  const stripHtml=()=>`<div class="thumbs">${b.photos.map((p,i)=>`<div class="thumb" data-cropold="${i}" style="cursor:pointer"><img data-photo="${esc(p.id)}" alt="Bill photo"><button class="rm" data-rmold="${i}" aria-label="Remove photo">${xIcon}</button><span style="position:absolute;left:4px;bottom:4px;right:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;font-weight:700;border-radius:6px;padding:2px 0;text-align:center">✂ Adjust</span></div>`).join('')}${added.map((a,i)=>`<div class="thumb" data-crop="${i}" style="cursor:pointer"><img src="${a.url}" alt="Bill photo"><button class="rm" data-rmnew="${i}" aria-label="Remove photo">${xIcon}</button><span style="position:absolute;left:4px;bottom:4px;right:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;font-weight:700;border-radius:6px;padding:2px 0;text-align:center">✂ Adjust</span></div>`).join('')}<button class="thumb add" id="rPhotoAdd">+ Add<br>photo</button></div>`;
+  // one ordered list of photos: saved ones {old:meta} and new ones {neu:entry}
+  let pics=[...b.photos.map(m=>({old:m})), ...added.map(a=>({neu:a}))];
+  const lbl=t=>`<span style="position:absolute;left:4px;bottom:4px;right:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;font-weight:700;border-radius:6px;padding:2px 0;text-align:center">${t}</span>`;
+  const stripHtml=()=>`<div class="thumbs">${pics.map((p,i)=>`<div class="pcard"><div class="thumb" data-adj="${i}" style="cursor:pointer">${p.old?`<img data-photo="${esc(p.old.id)}" alt="Bill photo ${i+1}">`:`<img src="${p.neu.url}" alt="Bill photo ${i+1}">`}<button class="rm" data-rmpic="${i}" aria-label="Remove photo ${i+1}">${xIcon}</button>${p.neu&&p.neu.joined?`<span class="jbadge">${p.neu.parts.length} pages</span>`:''}${lbl('✂ Adjust')}</div>
+      ${pics.length>1?`<div class="pord"><button data-mv="${i}:-1" ${i===0?'disabled':''} aria-label="Move photo ${i+1} earlier">‹</button><b>${i+1}</b><button data-mv="${i}:1" ${i===pics.length-1?'disabled':''} aria-label="Move photo ${i+1} later">›</button></div>`:''}
+      ${p.neu&&p.neu.joined?`<button class="psplit" data-split="${i}">Split pages</button>`:''}</div>`).join('')}<button class="thumb add" id="rPhotoAdd">+ Add<br>photo</button></div>
+    ${pics.length>1?`<button class="btn ghost sm" id="rJoin" style="margin-top:4px">⇣ Join ${pics.length} photos into one bill image</button><div class="tiny faint" style="margin-top:4px">Use ‹ › to put the pages in order first.</div>`:''}`;
   const unitOpts=u=>['g','kg','ml','l','pc','m'].map(x=>`<option ${x===u?'selected':''}>${x}</option>`).join('');
   const delBtn=i=>`<button class="x" data-del="${i}" aria-label="Remove line"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
   const discRow=(it,i)=>`<div class="itemrow disc" data-i="${i}" data-disc="1"><div class="nm" style="grid-template-columns:1fr"><input type="text" data-f="name" value="${esc(it.name||'Discount')}" placeholder="Discount / coupon / offer"></div>
@@ -1231,19 +1280,25 @@ function reviewSheet(bill, isNew, newArch){
     const ph=s.querySelector('#rPhotos');
     const redrawPhotos=()=>{ ph.innerHTML=stripHtml(); fillThumbs(ph); };
     fillThumbs(ph);
+    const asNew=e=>({neu:{...e, url:URL.createObjectURL(e.blob)}});
+    const dropPic=p=>{ if(p.old){ if(!removed.includes(p.old.id)) removed.push(p.old.id); } else if(p.neu.url) URL.revokeObjectURL(p.neu.url); };
     ph.addEventListener('click',async e=>{
-      const o=e.target.closest('[data-rmold]'), n=e.target.closest('[data-rmnew]');
-      if(o){ removed.push(b.photos.splice(+o.dataset.rmold,1)[0].id); redrawPhotos(); return; }
-      if(n){ const a=added.splice(+n.dataset.rmnew,1)[0]; URL.revokeObjectURL(a.url); redrawPhotos(); return; }
-      const co=e.target.closest('[data-cropold]');
-      if(co){ const i=+co.dataset.cropold, old=b.photos[i];
-        adjustSavedPhoto(old.id, ne=>{ removed.push(old.id); b.photos.splice(i,1); added.push({...ne, url:URL.createObjectURL(ne.blob)}); redrawPhotos(); toast('Photo adjusted — tap Save bill to keep it'); }); return; }
-      const cr=e.target.closest('[data-crop]');
-      if(cr){ const i=+cr.dataset.crop; if(!added[i].file) return; cropEditor(added[i], ne=>{ URL.revokeObjectURL(added[i].url); added[i]={...ne, url:URL.createObjectURL(ne.blob)}; redrawPhotos(); }); return; }
+      const mv=e.target.closest('[data-mv]'); if(mv){ const [i,d]=mv.dataset.mv.split(':').map(Number), j=i+d; if(j<0||j>=pics.length) return; [pics[i],pics[j]]=[pics[j],pics[i]]; redrawPhotos(); return; }
+      const rm=e.target.closest('[data-rmpic]'); if(rm){ const p=pics.splice(+rm.dataset.rmpic,1)[0];
+        if(p.neu&&p.neu.joined) p.neu.parts.forEach(dropPic); dropPic(p); redrawPhotos(); return; }
+      const sp=e.target.closest('[data-split]'); if(sp){ const i=+sp.dataset.split, j=pics[i].neu;
+        const parts=j.parts.map(q=>{ if(q.old){ const k=removed.indexOf(q.old.id); if(k>=0) removed.splice(k,1); return {old:q.old}; } return {neu:{...q.neu, url:URL.createObjectURL(q.neu.blob)}}; });
+        URL.revokeObjectURL(j.url); pics.splice(i,1,...parts); redrawPhotos(); toast('Pages split again'); return; }
+      if(e.target.closest('#rJoin')){ const btn=e.target.closest('#rJoin'); btn.disabled=true; btn.textContent='Joining…';
+        try{ const j=await joinEntries(pics); pics.forEach(p=>{ if(p.old && !removed.includes(p.old.id)) removed.push(p.old.id); });
+          pics=[{neu:{...j, url:URL.createObjectURL(j.blob)}}]; redrawPhotos(); toast('Joined into one bill image'); }
+        catch(err){ btn.disabled=false; toast('Could not join the photos — a page may not be downloaded yet'); redrawPhotos(); } return; }
+      const ad=e.target.closest('[data-adj]'); if(ad){ const i=+ad.dataset.adj, p=pics[i];
+        if(p.old){ adjustSavedPhoto(p.old.id, ne=>{ dropPic(p); pics[i]=asNew(ne); redrawPhotos(); toast('Photo adjusted — tap Save bill to keep it'); }); return; }
+        if(!p.neu.file) return; cropEditor(p.neu, ne=>{ URL.revokeObjectURL(p.neu.url); pics[i]=asNew({...ne, ...(p.neu.joined?{joined:true, parts:p.neu.parts}:{})}); redrawPhotos(); }); return; }
       if(e.target.closest('#rPhotoAdd')){ const fs=await pickPhotos(); if(!fs.length) return; toast('Preparing photo…');
-        // open the adjust screen for each added photo, one after another
         const next=async i=>{ if(i>=fs.length) return; let a; try{ a=await makeArchive(fs[i]); }catch(err){ toast('Could not use that photo'); return next(i+1); }
-          cropEditor(a, ne=>{ added.push({...ne, url:URL.createObjectURL(ne.blob)}); redrawPhotos(); next(i+1); }, {title: fs.length>1?`Adjust photo ${i+1} of ${fs.length}`:'Adjust bill photo'}); };
+          cropEditor(a, ne=>{ pics.push(asNew(ne)); redrawPhotos(); next(i+1); }, {title: fs.length>1?`Adjust photo ${i+1} of ${fs.length}`:'Adjust bill photo'}); };
         next(0); }
     });
     const sync=()=>{ box.querySelectorAll('.itemrow').forEach(r=>{ const i=+r.dataset.i, it=b.items[i], disc=!!r.dataset.disc; r.querySelectorAll('[data-f]').forEach(inp=>{ const f=inp.dataset.f; it[f]= (f==='qty'||f==='price') ? (+inp.value||0) : inp.value; });
@@ -1295,7 +1350,7 @@ function reviewSheet(bill, isNew, newArch){
     // live duplicate check against saved bills
     const current=()=>({...b, store:s.querySelector('#rStore').value.trim(), billNo:s.querySelector('#rBillNo').value.trim(), date:s.querySelector('#rDate').value, total:+s.querySelector('#rTotal').value||0});
     let lastDup=[];
-    const dupCheck=()=>{ lastDup=findDuplicates(current(), added.map(a=>a.hash).filter(Boolean)); const el=s.querySelector('#rDup');
+    const dupCheck=()=>{ lastDup=findDuplicates(current(), pics.filter(p=>p.neu).map(p=>p.neu.hash).filter(Boolean)); const el=s.querySelector('#rDup');
       el.innerHTML = lastDup.length ? `<div class="note warn" style="margin-bottom:12px"><b>⚠️ Possible duplicate.</b> This looks like a bill you already saved:<div style="margin-top:6px">${lastDup.slice(0,3).map(d=>'• '+dupLine(d)).join('<br>')}</div></div>` : ''; };
     for(const id of ['#rStore','#rBillNo','#rDate']) s.querySelector(id).addEventListener('input',dupCheck);
     ph.addEventListener('click',()=>setTimeout(dupCheck,0));
@@ -1320,11 +1375,14 @@ function reviewSheet(bill, isNew, newArch){
         if(!ok) return; }
       b.createdAt=b.createdAt||Date.now();
       const btn=s.querySelector('#rSave'); btn.disabled=true; btn.textContent='Saving…';
-      let newIds=[];
-      if(added.length){ try{ const metas=await storePhotos(b.id, added); b.photos.push(...metas); newIds=metas.map(m=>m.id); }catch(err){ toast('The photo could not be stored on this device — the bill is saved without it'); } }
-      if(removed.length) await dropPhotos(removed);
+      let newIds=[]; const ordered=[];
+      try{ for(const p of pics){ if(p.old) ordered.push(p.old); else { const [m]=await storePhotos(b.id,[p.neu]); ordered.push(m); newIds.push(m.id); } } }
+      catch(err){ toast('A photo could not be stored on this device — the bill is saved without it'); }
+      b.photos=ordered;
+      const keep=new Set(ordered.map(m=>m.id)); const gone=removed.filter(id=>!keep.has(id));
+      if(gone.length) await dropPhotos(gone);
       if(!b.photos.length) delete b.photos;
-      try{ await saveBill(b); queuePhotos(newIds, removed); added.forEach(a=>URL.revokeObjectURL(a.url)); closeSheet(); toast(isNew?'Bill saved — '+b.items.length+' items tracked':'Bill updated'); }catch(e){ btn.disabled=false; btn.textContent='Save bill'; }
+      try{ await saveBill(b); queuePhotos(newIds, gone); pics.forEach(p=>p.neu&&p.neu.url&&URL.revokeObjectURL(p.neu.url)); closeSheet(); toast(isNew?'Bill saved — '+b.items.length+' items tracked':'Bill updated'); }catch(e){ btn.disabled=false; btn.textContent='Save bill'; }
     };
   });
 }

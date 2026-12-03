@@ -6,7 +6,12 @@ Scan your grocery, supermarket and textile bills with your phone camera, and see
 
 ## What it does
 
-- **Scan bills.** Take a photo of a bill, or pick several photos for a long one. With several photos, you can remove any wrong ones before the bill is read. Saved bills can have photos added or deleted later. Claude reads the store, date, and every item with its quantity and amount.
+- **Scan bills.** Take a photo of a bill, or pick several photos for a long one. With several photos you can:
+  - put the pages in order with **‹ ›**
+  - remove any wrong ones
+  - **join them into one bill image**, stacked top to bottom (on by default)
+  
+  Each page is still read separately, so the text stays sharp for the reader. On the review and edit screens you can also reorder photos, **Join** them, or **Split pages** again before saving. Saved bills can have photos added or deleted later. Claude reads the store, date, and every item with its quantity and amount.
 - **Categories.** Each bill is sorted automatically into one of these, and you can change it on the review screen:
   - Grocery, Supermarket, Essentials
   - Fashion, Textiles, Eat out
