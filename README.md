@@ -15,7 +15,11 @@ Scan your grocery, supermarket and textile bills with your phone camera, and see
   
   Reports can be filtered by any category you have bills in.
 - **Check before saving.** After a scan you see a read-only summary of the bill. Tap **Edit** only if something was misread. A warning appears if the items don't add up to the bill total.
-- **Discounts.** Coupon, offer and loyalty discounts are read from the bill as minus lines. You can add one yourself with **+ Add discount**: type the amount and it's taken off automatically. Discounts reduce the bill total and appear in exports, but they're kept out of item price tracking.
+- **Final amount** is always calculated: items, minus discounts, plus tax and charges. It updates as you add or change lines.
+  - **Discounts** (coupons, offers, loyalty points) are minus lines. Add one with **+ Discount**: type the amount and it's taken off automatically.
+  - **Tax & charges** (GST added on top, service charge, delivery fees) are plus lines. Add one with **+ Charges**.
+  - The scanner reads both from the bill. Both appear in exports, and both are kept out of item price tracking.
+  - **Check against the printed total:** the bill's printed total is used only as a check. If the two differ, tap **Use ₹X as the total** (for example, after adding items yourself) or **Add the difference** as tax/charges or a discount.
 - **Duplicate alert.** If a scanned bill looks like one you've already saved, you get a warning and must confirm before saving. A bill counts as a likely duplicate if any of these match:
   - the same bill number
   - the same store, date and total
